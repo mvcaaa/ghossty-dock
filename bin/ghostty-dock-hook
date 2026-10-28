@@ -265,6 +265,7 @@ def clip: tostring | split("\n")[0] | if length > 160 then .[0:157] + "..." else
         session_id: ($in.session_id // ""),
         project: $project,
         cwd: ($in.cwd // $o.cwd // ""),
+        transcript: ($in.transcript_path // $o.transcript // null),
         # The home folder's own name is the login name, so it is called Home.
         name: ($project | sub("/+$"; "") | if . == $home and . != "" then "Home" else (split("/") | last // "") end),
         dock_tab_id: (if $dock == "" then null else $dock end),

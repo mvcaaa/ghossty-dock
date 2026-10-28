@@ -10520,10 +10520,10 @@ index 0000000..2667587
 +}
 diff --git a/macos/Sources/Features/Dock/DockSessions.swift b/macos/Sources/Features/Dock/DockSessions.swift
 new file mode 100644
-index 0000000..2e817a7
+index 0000000..ccfbbd6
 --- /dev/null
 +++ b/macos/Sources/Features/Dock/DockSessions.swift
-@@ -0,0 +1,2447 @@
+@@ -0,0 +1,2481 @@
 +import AppKit
 +import Combine
 +import UserNotifications
@@ -11432,6 +11432,20 @@ index 0000000..2e817a7
 +        var project: String?
 +        var prompt: String?
 +        var ask: DockAsk?
++        var transcript: String?
++    }
++
++    private var titles: [String: DockTitles] = [:]
++
++    private func titles(_ path: String?) -> DockTitles? {
++        guard let path, let t = DockTitles.read(path, after: titles[path]) else { return nil }
++        titles[path] = t
++        return t
++    }
++
++    /// Whether `s` is the session a tab titled `title` is showing.
++    private func shows(_ s: Session, _ title: String) -> Bool {
++        titles(s.transcript)?.shown(in: title) ?? false
 +    }
 +
 +    /// The creation date of session <id>'s transcript, in any project folder.
@@ -11821,7 +11835,12 @@ index 0000000..2e817a7
 +            at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
 +        var read: [String: (changed: Date, session: Session)] = [:]
 +        defer { sessionFiles = read }
-+        for url in files where url.lastPathComponent.hasPrefix("srf-") && url.pathExtension == "json" {
++        // sid- files are sessions with no tab of their own (background
++        // sessions in Claude Code's daemon), shown by whichever tab's title
++        // names them; they stay under their file name, "sid-<id>".
++        for url in files where url.pathExtension == "json" {
++            let file = url.lastPathComponent
++            guard file.hasPrefix("srf-") || file.hasPrefix("sid-") else { continue }
 +            let changed = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
 +                .contentModificationDate ?? .distantPast
 +            let s: Session
@@ -11838,14 +11857,16 @@ index 0000000..2e817a7
 +                continue
 +            }
 +            read[url.path] = (changed, s)
-+            sessions[String(url.deletingPathExtension().lastPathComponent.dropFirst(4))] = s
++            let name = url.deletingPathExtension().lastPathComponent
++            sessions[file.hasPrefix("srf-") ? String(name.dropFirst(4)) : name] = s
 +        }
 +        return sessions
 +    }
 +
 +    func refresh() {
 +        loadSessions()
-+        let sessions = sessionSnapshot
++        let sessions = sessionSnapshot.filter { !$0.key.hasPrefix("sid-") }
++        let detached = sessionSnapshot.filter { $0.key.hasPrefix("sid-") }.map(\.value)
 +
 +        let now = Int(Date().timeIntervalSince1970)
 +        let appActive = NSApp.isActive
@@ -11874,12 +11895,7 @@ index 0000000..2e817a7
 +            let selected = isSelectedTab && (window.isKeyWindow || window.isMainWindow || window === front)
 +            let onScreen = appActive && selected
 +
-+            // A tab with splits is one row: its most urgent session.
-+            var best: (status: Status, since: Int, name: String, key: String, sid: String?,
-+                       project: String?, prompt: String?, pid: Int32?, ask: DockAsk?)?
-+            for surface in controller.surfaceTree {
-+                let key = surface.id.uuidString
-+                guard let s = sessions[key] else { continue }
++            func status(of s: Session, seenKey key: String) -> Status {
 +                var status: Status
 +                let sid = s.session_id.flatMap { $0.isEmpty ? nil : $0 }
 +                if let sid, s.status == "running" || s.status == "waiting" { busyNow[sid] = s.since }
@@ -11905,15 +11921,41 @@ index 0000000..2e817a7
 +                    saveSeen()
 +                    status = .idle
 +                }
-+                if best == nil || status < best!.status {
-+                    best = (status, s.since, s.name, key, s.session_id.flatMap { $0.isEmpty ? nil : $0 },
-+                            s.project, s.prompt, s.claude_pid, s.ask)
-+                }
++                return status
 +            }
 +
 +            let focused = controller.focusedSurface ?? controller.surfaceTree.first
 +            let failed = controller.surfaceTree.contains { $0.error != nil }
-+            let title = cleanTitle(window.title)
++            let title = dockCleanTitle(focused?.title ?? window.title)
++
++            // A tab with splits is one row: its most urgent session.
++            var best: (status: Status, since: Int, name: String, key: String, sid: String?,
++                       project: String?, prompt: String?, pid: Int32?, ask: DockAsk?)?
++            var own: Session?
++            for surface in controller.surfaceTree {
++                let key = surface.id.uuidString
++                guard let s = sessions[key] else { continue }
++                let status = status(of: s, seenKey: key)
++                if best == nil || status < best!.status {
++                    let name = DockTitles.ownName(titles(s.transcript), title: title,
++                                                  focused: surface === focused, fallback: s.name)
++                    best = (status, s.since, name, key, s.session_id.flatMap { $0.isEmpty ? nil : $0 },
++                            s.project, s.prompt, s.claude_pid, s.ask)
++                    own = s
++                }
++            }
++
++            // Claude Code titles the tab after the session on screen. When that
++            // is not the tab's own session (the agent view showing a background
++            // session), the row follows the one on screen. Answers to its
++            // questions go to this tab, where it is shown.
++            if !title.isEmpty, own.map({ !shows($0, title) }) ?? true,
++               let s = detached.filter({ shows($0, title) }).max(by: { $0.since < $1.since }),
++               let sid = s.session_id, !sid.isEmpty, let focused {
++                let name = titles(s.transcript)?.chosen ?? title
++                best = (status(of: s, seenKey: "sid-" + sid), s.since, name, focused.id.uuidString, sid,
++                        s.project, s.prompt, s.claude_pid, s.ask)
++            }
 +            // Resuming a session that has not reported yet: known from the
 +            // command the tab was opened with, so it is that session's row
 +            // (name, colour, place) at once, not a shell that changes
@@ -12954,7 +12996,6 @@ index 0000000..2e817a7
 +        watcher = src
 +    }
 +
-+    /// Drops the leading status glyph Claude Code puts in titles.
 +    /// A folder's name for a row; the home folder's is the login name, so
 +    /// it is called Home.
 +    static func folderName(_ path: String) -> String {
@@ -12963,13 +13004,6 @@ index 0000000..2e817a7
 +        return p == home || p == "~" ? "Home" : (p as NSString).lastPathComponent
 +    }
 +
-+    private func cleanTitle(_ title: String) -> String {
-+        var s = Substring(title)
-+        while let c = s.first, !(c.isLetter || c.isNumber || c == "/" || c == "~" || c == "." || c == "_") {
-+            s = s.dropFirst()
-+        }
-+        return s.trimmingCharacters(in: .whitespaces)
-+    }
 +}
 diff --git a/macos/Sources/Features/Dock/DockSettings.swift b/macos/Sources/Features/Dock/DockSettings.swift
 new file mode 100644
@@ -16431,6 +16465,83 @@ index 0000000..0a5e412
 +        }
 +        return false
 +    }
++}
+diff --git a/macos/Sources/Features/Dock/DockTitles.swift b/macos/Sources/Features/Dock/DockTitles.swift
+new file mode 100644
+index 0000000..3fe414c
+--- /dev/null
++++ b/macos/Sources/Features/Dock/DockTitles.swift
+@@ -0,0 +1,71 @@
++import Foundation
++
++/// The names a transcript has given its session so far: what Claude Code
++/// puts in the terminal title. Read as the file grows, from where the last
++/// read stopped.
++struct DockTitles: Equatable {
++    var offset: UInt64 = 0
++    var custom: String?
++    var agent: String?
++    var ai: String?
++    var all: [String] { [custom, agent, ai].compactMap { $0 } }
++    var chosen: String? { custom ?? agent }
++
++    /// `previous` updated with what the transcript at `path` gained since.
++    /// Nil when there is no transcript yet.
++    static func read(_ path: String, after previous: DockTitles?) -> DockTitles? {
++        guard let h = FileHandle(forReadingAtPath: path) else { return nil }
++        defer { try? h.close() }
++        var t = previous ?? DockTitles()
++        let size = (try? h.seekToEnd()) ?? 0
++        if size < t.offset { t = DockTitles() }
++        if size > t.offset {
++            try? h.seek(toOffset: t.offset)
++            t.take((try? h.readToEnd()) ?? Data())
++        }
++        return t
++    }
++
++    /// Takes in `data`, the transcript from `offset` on. Only whole lines; a
++    /// line still being written is read next time.
++    mutating func take(_ data: Data) {
++        guard let end = data.lastIndex(of: UInt8(ascii: "\n")) else { return }
++        for line in data[..<end].split(separator: UInt8(ascii: "\n")) where line.count < 4096 {
++            guard let text = String(data: line, encoding: .utf8),
++                  text.contains("\"custom-title\"") || text.contains("\"agent-name\"")
++                    || text.contains("\"ai-title\""),
++                  let o = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
++            else { continue }
++            switch o["type"] as? String {
++            case "custom-title": custom = (o["customTitle"] as? String) ?? custom
++            case "agent-name": agent = (o["agentName"] as? String) ?? agent
++            case "ai-title": ai = (o["aiTitle"] as? String) ?? ai
++            default: break
++            }
++        }
++        offset += UInt64(end - data.startIndex + 1)
++    }
++
++    /// Whether a tab titled `title` (cleaned) is showing this session.
++    func shown(in title: String) -> Bool {
++        !title.isEmpty && all.contains { dockCleanTitle($0) == title }
++    }
++
++    /// The row name of a tab's own session. Before the first prompt there is
++    /// no transcript yet, but the focused tab's title already carries a name
++    /// given with -n.
++    static func ownName(_ t: DockTitles?, title: String, focused: Bool, fallback: String) -> String {
++        if let chosen = t?.chosen { return chosen }
++        if focused, !title.isEmpty, !["Claude Code", "Ghostty"].contains(title) { return title }
++        return fallback
++    }
++}
++
++/// A terminal title without the status glyphs Claude Code puts before it.
++func dockCleanTitle(_ title: String) -> String {
++    var s = Substring(title)
++    while let c = s.first, !(c.isLetter || c.isNumber || c == "/" || c == "~" || c == "." || c == "_") {
++        s = s.dropFirst()
++    }
++    return s.trimmingCharacters(in: .whitespaces)
 +}
 diff --git a/macos/Sources/Features/Dock/DockUpdates.swift b/macos/Sources/Features/Dock/DockUpdates.swift
 new file mode 100644
