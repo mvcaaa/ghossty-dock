@@ -13007,10 +13007,10 @@ index 0000000..ccfbbd6
 +}
 diff --git a/macos/Sources/Features/Dock/DockSettings.swift b/macos/Sources/Features/Dock/DockSettings.swift
 new file mode 100644
-index 0000000..00e52b7
+index 0000000..d0be638
 --- /dev/null
 +++ b/macos/Sources/Features/Dock/DockSettings.swift
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,670 @@
 +import AppKit
 +import ServiceManagement
 +import SwiftUI
@@ -13068,6 +13068,7 @@ index 0000000..00e52b7
 +    static let notifyWaitingKey = "dock.notifyWaiting"
 +    static let raiseWaitingKey = "dock.raiseWaiting"
 +    static let showWorkspaceKey = "dock.showWorkspace"
++    static let warnSharedFolderKey = "dock.warnSharedFolder"
 +    static let raiseFinishedKey = "dock.raiseFinished"
 +    /// Hold the window back while any session is still running.
 +    static let raiseWhenAllQuietKey = "dock.raiseWhenAllQuiet"
@@ -13106,6 +13107,7 @@ index 0000000..00e52b7
 +            showImagesKey: true,
 +            notifyWaitingKey: true,
 +            showWorkspaceKey: true,
++            warnSharedFolderKey: true,
 +            notifyFinishedKey: true,
 +            sessionWarnKey: 25.0,
 +            sessionStopKey: 0.0,
@@ -13179,6 +13181,7 @@ index 0000000..00e52b7
 +    @AppStorage(DockSettings.showCostKey) private var showCost = true
 +    @AppStorage(DockSettings.showImagesKey) private var showImages = true
 +    @AppStorage(DockSettings.showWorkspaceKey) private var showWorkspace = true
++    @AppStorage(DockSettings.warnSharedFolderKey) private var warnSharedFolder = true
 +    @AppStorage(DockSettings.notifyWaitingKey) private var notifyWaiting = true
 +    @AppStorage(DockSettings.raiseWaitingKey) private var raiseWaiting = true
 +    @AppStorage(DockSettings.raiseFinishedKey) private var raiseFinished = true
@@ -13275,6 +13278,7 @@ index 0000000..00e52b7
 +                Toggle("Show what each session has cost", isOn: $showCost)
 +                Toggle("Show git branch, pull request and ports", isOn: $showWorkspace)
 +                Toggle("Show the selected session's pasted images", isOn: $showImages)
++                Toggle("Warn when two sessions' uncommitted edits clash", isOn: $warnSharedFolder)
 +                Text("Drag a row by its grip (⋮⋮ on the right) to move it, or right-click → Move Up/Down; the sort becomes “As you drag them”. Right-click also renames, pins or colours it.")
 +                    .font(.callout)
 +                Toggle("Also show Ghostty's tab bar", isOn: $showTabBar)
@@ -13875,10 +13879,10 @@ index 0000000..1fb8226
 +}
 diff --git a/macos/Sources/Features/Dock/DockSidebarView.swift b/macos/Sources/Features/Dock/DockSidebarView.swift
 new file mode 100644
-index 0000000..11b2d47
+index 0000000..0822e8b
 --- /dev/null
 +++ b/macos/Sources/Features/Dock/DockSidebarView.swift
-@@ -0,0 +1,1851 @@
+@@ -0,0 +1,1852 @@
 +import AppKit
 +import SwiftUI
 +import UniformTypeIdentifiers
@@ -14669,6 +14673,7 @@ index 0000000..11b2d47
 +    @State private var hoverGit = false
 +    @AppStorage(DockSettings.selectedRingKey) private var selectedRing = DockRing.blue
 +    @AppStorage(DockSettings.selectedRunningRingKey) private var selectedRunningRing = DockRing.gold
++    @AppStorage(DockSettings.warnSharedFolderKey) private var warnSharedFolder = true
 +
 +    private var folder: String { row.project ?? row.detail }
 +    private func viewDiff() { DockDiffWindow.shared.show(folder: folder, name: row.name, since: row.started) }
@@ -14738,7 +14743,7 @@ index 0000000..11b2d47
 +                        .dockTip("Idle a long while, so Claude was ended to free its memory (Settings → App → Optimise for Memory Use). Press any key in the tab to resume the conversation.")
 +                }
 +                // Two sessions in one folder can edit the same files.
-+                if let (other, files) = DockSessions.shared.sharesFolder(row) {
++                if warnSharedFolder, let (other, files) = DockSessions.shared.sharesFolder(row) {
 +                    // Both rows usually carry the folder's name, so naming
 +                    // the other here only truncated to "wordpress-d…(1)”".
 +                    Label("Edits clash with another session", systemImage: "exclamationmark.triangle.fill")
