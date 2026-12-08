@@ -3226,10 +3226,10 @@ index 0000000..3725d37
 +}
 diff --git a/macos/Sources/Features/Dock/DockBrowser.swift b/macos/Sources/Features/Dock/DockBrowser.swift
 new file mode 100644
-index 0000000..7382c2c
+index 0000000..51ce9ed
 --- /dev/null
 +++ b/macos/Sources/Features/Dock/DockBrowser.swift
-@@ -0,0 +1,634 @@
+@@ -0,0 +1,645 @@
 +import AppKit
 +import SwiftUI
 +
@@ -3249,7 +3249,7 @@ index 0000000..7382c2c
 +    /// $BROWSER in every terminal, so web links Claude Code opens come here,
 +    /// unless the app was started with a $BROWSER of the user's own.
 +    nonisolated static var browseCommand: String? {
-+        guard ProcessInfo.processInfo.environment["BROWSER"] == nil else { return nil }
++        guard isBuiltIn, ProcessInfo.processInfo.environment["BROWSER"] == nil else { return nil }
 +        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/ghostty-dock-browse").path
 +        return FileManager.default.isExecutableFile(atPath: path) ? path : nil
 +    }
@@ -3268,6 +3268,12 @@ index 0000000..7382c2c
 +    private static let askerSecs: TimeInterval = 30
 +
 +    private static var frameworks: String { Bundle.main.privateFrameworksPath ?? "" }
++    /// False in a build made with --no-browser: links then open in the
++    /// default browser, as in plain Ghostty.
++    nonisolated static var isBuiltIn: Bool {
++        FileManager.default.fileExists(
++            atPath: (Bundle.main.privateFrameworksPath ?? "") + "/DockBrowser.framework/DockBrowser")
++    }
 +
 +    /// The browser of the tab that owns it (its TerminalController).
 +    static func model(for owner: AnyObject) -> DockBrowserModel {
@@ -3286,7 +3292,7 @@ index 0000000..7382c2c
 +
 +    /// ⌘⇧B: shows or hides the key tab's browser.
 +    static func toggle() {
-+        guard let controller = NSApp.keyWindow?.windowController as? TerminalController else {
++        guard isBuiltIn, let controller = NSApp.keyWindow?.windowController as? TerminalController else {
 +            NSSound.beep()
 +            return
 +        }
@@ -3297,6 +3303,7 @@ index 0000000..7382c2c
 +    /// started, and a page in the browser of the terminal tab holding
 +    /// `surface` (else the key window's), shown only if asked.
 +    static func prepare(surface: String?, show: Bool) -> [String: Any] {
++        guard isBuiltIn else { return ["ok": false, "error": "this build has no browser in it"] }
 +        let key = NSApp.keyWindow?.windowController as? TerminalController
 +        guard let owner = controller(holding: surface) ?? key ?? TerminalController.all.first else {
 +            return ["ok": false, "error": "no terminal window is open"]
@@ -3312,6 +3319,10 @@ index 0000000..7382c2c
 +    static func open(url: String, surface: String?) -> [String: Any] {
 +        guard let link = URL(string: url), ["http", "https"].contains(link.scheme?.lowercased()) else {
 +            return ["ok": false, "error": "not a web link: \(url)"]
++        }
++        guard isBuiltIn else {
++            NSWorkspace.shared.open(link)
++            return ["ok": true, "url": link.absoluteString]
 +        }
 +        let key = NSApp.keyWindow?.windowController as? TerminalController
 +        guard let owner = controller(holding: surface) ?? key ?? TerminalController.all.first else {
@@ -3329,7 +3340,7 @@ index 0000000..7382c2c
 +
 +    /// A web link opened in the terminal tab `owner`, or one of its panels.
 +    static func open(_ url: URL, in owner: AnyObject?) -> Bool {
-+        guard ["http", "https"].contains(url.scheme?.lowercased()), let owner else { return false }
++        guard isBuiltIn, ["http", "https"].contains(url.scheme?.lowercased()), let owner else { return false }
 +        guard model(for: owner).show(url.absoluteString) else { return false }
 +        DockLog.tools.notice("browser: opened \(url.absoluteString, privacy: .public)")
 +        return true

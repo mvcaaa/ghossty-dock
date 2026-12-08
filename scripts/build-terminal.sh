@@ -31,6 +31,8 @@ options:
     --save-patch   Write vendor/ghostty's changes to patches/ and stop
     --lib          Rebuild libghostty too (needed after changing Zig code)
     --no-open      Do not launch it afterwards
+    --no-browser   Leave out the Chromium browser (⌘⇧B); links open in the
+                   default browser. Also GHOSTTY_DOCK_NO_BROWSER=1
     -h|--help      Show this help message
 
 EOM
@@ -278,9 +280,13 @@ function package_app() {
         -o "$app/Contents/MacOS/ghostty-dock-hold" "$ROOT/hold/ghostty-dock-hold.c" || exit 1
 
     # The browser beside the terminal (⌘⇧B): Chromium and its helpers (browser/).
-    "$ROOT/browser/build.sh" || exit 1
-    cp -R "$ROOT/vendor/cef/Release/Chromium Embedded Framework.framework" "$ROOT/build/browser/"*.framework \
-        "$ROOT/build/browser/"*.app "$app/Contents/Frameworks/" || exit 1
+    if [ "${GHOSTTY_DOCK_NO_BROWSER:-}" = 1 ]; then
+        echo "== no browser"
+    else
+        "$ROOT/browser/build.sh" || exit 1
+        cp -R "$ROOT/vendor/cef/Release/Chromium Embedded Framework.framework" "$ROOT/build/browser/"*.framework \
+            "$ROOT/build/browser/"*.app "$app/Contents/Frameworks/" || exit 1
+    fi
 
     source "$ROOT/scripts/sign-id.sh"
     echo "== sign: $DOCK_SIGN_ID"
@@ -290,6 +296,7 @@ function package_app() {
     # own; the app is sealed again around them.
     local helper
     for helper in "$app/Contents/Frameworks/"*Helper*.app; do
+        [ -e "$helper" ] || continue
         codesign --force --options runtime --sign "$DOCK_SIGN_ID" \
             --entitlements "$ROOT/browser/helper.entitlements" "$helper" || exit 1
     done
@@ -390,6 +397,7 @@ function main() {
             ;;
         --lib) lib=true ;;
         --no-open) open_after=false ;;
+        --no-browser) export GHOSTTY_DOCK_NO_BROWSER=1 ;;
         -h | --help) usage ;;
         *)
             echo "Error: Unknown option '$1'" >&2
