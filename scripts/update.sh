@@ -313,6 +313,14 @@ function main() {
         [ "$mode" = check ] && { printf 'error\tupdate.conf: %s\n' "$err"; exit 1; }
         fail "update.conf: $err"
     fi
+    # "updates = off" in update.conf: no check, no install, no network.
+    local off
+    off=$(dock_conf_get "$DOCK_MANAGED_CONF" updates)
+    [ -n "$off" ] || off=$(dock_conf_get "$DOCK_USER_CONF" updates)
+    if [ "$off" = off ]; then
+        [ "$mode" = check ] && { printf 'source\tupdates off\n'; exit 0; }
+        fail "updates are off in update.conf"
+    fi
     case $mode in
     check) if $RELEASE; then check_release; else check; fi ;;
     install) install "$now" ;;
